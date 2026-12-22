@@ -33,6 +33,12 @@ services:
       IBKR_CLIENT_ID: ${IBKR_CLIENT_ID:-1}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
 
+      # --- Telegram notifications (optional) ---
+      # Leave blank to disable. When set, the container notifies on Telegram
+      # when the IB Gateway API socket drops and comes back.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+
       # --- IB Gateway (consumed by gnzsnz/ib-gateway) ---
       TWS_USERID: ${TWS_USERID}
       TWS_PASSWORD: ${TWS_PASSWORD}

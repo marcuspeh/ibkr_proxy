@@ -72,6 +72,8 @@ Configuration is managed via environment variables or a `.env` file.
 | `IBKR_PORT` | IB Gateway API port (set by entrypoint from `TRADING_MODE`) | `4002` (paper) / `4001` (live) |
 | `IBKR_CLIENT_ID` | Unique client id per concurrent proxy | `1` |
 | `WEBHOOK_URL` | External URL to push fills/status updates (leave blank to disable) | `""` |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token for restart notifications (leave blank to disable) | `""` |
+| `TELEGRAM_CHAT_ID` | Telegram chat id for restart notifications (leave blank to disable) | `""` |
 
 ### IB Gateway (`gnzsnz/ib-gateway`)
 
@@ -134,6 +136,20 @@ If `WEBHOOK_URL` is set, the proxy pushes JSON payloads to `{WEBHOOK_URL}/fills`
 }
 ```
 
+## Notifications (Telegram)
+
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` to enable restart
+notifications. Both blank means notifications are disabled.
+
+`scripts/watch_gateway.sh` watches the IB Gateway API socket and reports it
+going down and coming back. IBC restarts IB Gateway in place (daily auto-restart
+at `AUTO_RESTART_TIME`, and the Sunday cold restart when `TWS_COLD_RESTART` is
+set), so the container stays up while the socket drops and orders cannot route.
+The watcher is started automatically by the entrypoint.
+
+Container-level failures (the container exiting, or going unhealthy) are not
+covered here — a container that is down cannot report on itself.
+
 ## Layout
 
 ```
@@ -145,6 +161,9 @@ ibkr-proxy/
 ├── uv.lock
 ├── .dockerignore
 ├── .env.example
+├── scripts/
+│   ├── telegram.sh        # shared Telegram Bot API notifier
+│   └── watch_gateway.sh   # in-container: Gateway socket down/up
 └── app/
     ├── __init__.py
     ├── main.py            # FastAPI app (run as app.main:app)

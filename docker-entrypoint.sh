@@ -21,6 +21,7 @@ case "${TRADING_MODE}" in
         IB_API_PORT="${IB_API_PORT:-4002}"
         ;;
 esac
+export IB_API_PORT
 
 IB_API_READY_TIMEOUT="${IB_API_READY_TIMEOUT:-180}"
 
@@ -28,6 +29,14 @@ echo "==> Starting IB Gateway + IBC in background (TRADING_MODE=${TRADING_MODE})
 bash /home/ibgateway/scripts/run.sh &
 IBGW_PID=$!
 trap 'echo "==> Stopping IB Gateway"; kill -TERM ${IBGW_PID} 2>/dev/null || true; wait' TERM INT
+
+# Watch the Gateway API socket and notify on Telegram when it drops and comes
+# back (IBC restarts the Gateway in place). Opt-in: needs TELEGRAM_BOT_TOKEN
+# and TELEGRAM_CHAT_ID.
+if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+	echo "==> Starting IB Gateway restart watcher"
+	bash /home/ibgateway/app/scripts/watch_gateway.sh &
+fi
 
 echo "==> Waiting for IB Gateway API on 127.0.0.1:${IB_API_PORT} (timeout=${IB_API_READY_TIMEOUT}s)"
 deadline=$((SECONDS + IB_API_READY_TIMEOUT))
