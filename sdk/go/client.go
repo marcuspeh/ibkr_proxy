@@ -137,3 +137,11 @@ func (c *BrokerClient) GetOpenOrders(ctx context.Context) ([]OpenOrderResponse, 
 	}
 	return res, nil
 }
+
+func (c *BrokerClient) GetOrder(ctx context.Context, orderID int) (*OpenOrderResponse, error) {
+	var res OpenOrderResponse
+	if err := c.doRequest(ctx, "GET", fmt.Sprintf("/orders/%d", orderID), nil, &res, ""); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}

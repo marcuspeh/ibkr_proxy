@@ -156,6 +156,17 @@ class IBKRClient:
         trades = self.ib.openTrades()
         return trades
 
+    async def get_order(self, order_id: int):
+        """Fetch a single order by its orderId.
+
+        Searches every known trade rather than only the open ones, so an
+        order that has already filled or been cancelled still resolves.
+        """
+        for trade in self.ib.trades():
+            if trade.order.orderId == order_id:
+                return trade
+        return None
+
     async def place_order(self, contract: Contract, order: Order):
         """Place an order and return the trade object"""
         trade = self.ib.placeOrder(contract, order)

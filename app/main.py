@@ -247,6 +247,28 @@ async def place_bracket_order(
         logger.error(f"Bracket order failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/orders/{order_id}", response_model=OpenOrderResponse)
+async def get_order(order_id: int):
+    if not ibkr.is_connected():
+        raise HTTPException(status_code=503, detail="IBKR not connected")
+
+    trade = await ibkr.get_order(order_id)
+    if not trade:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    order = trade.order
+    return OpenOrderResponse(
+        permId=order.permId,
+        orderId=order.orderId,
+        symbol=trade.contract.symbol,
+        action=order.action,
+        totalQuantity=order.totalQuantity,
+        lmtPrice=normalize_price(getattr(order, 'lmtPrice', None)),
+        auxPrice=normalize_price(getattr(order, 'auxPrice', None)),
+        status=trade.orderStatus.status,
+        remaining=trade.orderStatus.remaining
+    )
+
 @app.delete("/orders/{order_id}")
 async def cancel_order(order_id: int):
     success = await ibkr.cancel_order(order_id)

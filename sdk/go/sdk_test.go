@@ -53,6 +53,11 @@ func TestBrokerClient_Methods(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.Method == http.MethodGet {
+			lmt := 150.5
+			_ = json.NewEncoder(w).Encode(OpenOrderResponse{PermId: 99, OrderId: 123, Symbol: "AAPL", Action: "BUY", TotalQuantity: 1, LmtPrice: &lmt, Status: "Working", Remaining: 1})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(OrderResponse{PermId: 77, OrderId: 88, Status: "Updated"})
 	})
 	mux.HandleFunc("/positions", func(w http.ResponseWriter, r *http.Request) {
@@ -213,5 +218,21 @@ func TestBrokerClient_Methods(t *testing.T) {
 	}
 	if gotMethod != "GET" || gotPath != "/orders/open" {
 		t.Errorf("GetOpenOrders: %s %s", gotMethod, gotPath)
+	}
+
+	// GetOrder
+	gotMethod, gotPath = "", ""
+	order, err := c.GetOrder(ctx, 123)
+	if err != nil {
+		t.Fatalf("GetOrder: %v", err)
+	}
+	if gotMethod != "GET" || gotPath != "/orders/123" {
+		t.Errorf("GetOrder: %s %s", gotMethod, gotPath)
+	}
+	if order.OrderId != 123 || order.Symbol != "AAPL" || order.Status != "Working" {
+		t.Errorf("GetOrder: unexpected order %+v", order)
+	}
+	if order.LmtPrice == nil || *order.LmtPrice != 150.5 {
+		t.Errorf("GetOrder: lmtPrice not decoded: %+v", order.LmtPrice)
 	}
 }

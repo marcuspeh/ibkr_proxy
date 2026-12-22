@@ -113,6 +113,7 @@ python -m app.main
 - `GET /positions`: List all current holdings.
 - `GET /account/nav`: Get current account Net Liquidation Value (NAV).
 - `GET /orders/open`: List all active/open orders.
+- `GET /orders/{order_id}`: Fetch a single order by its `orderId`. Resolves orders that have already filled or been cancelled as well as open ones.
 - `GET /ohlc`: Get OHLC data for a list of tickers for the current day.
 - `POST /orders/market`: Place a market order.
 - `POST /orders/limit`: Place a limit order.
