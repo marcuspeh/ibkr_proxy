@@ -1,5 +1,5 @@
 import logging
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from typing import Optional, Dict, List
 
 from .ibkr_client import IBKRClient, round_to_tick
@@ -55,8 +55,10 @@ async def get_idempotent_response(x_idempotency_key: Optional[str]):
     return None
 
 @app.get("/health", response_model=HealthResponse)
-async def health():
+async def health(response: Response):
     is_connected = ibkr.is_connected()
+    if not is_connected:
+        response.status_code = 503
     return HealthResponse(
         status="connected" if is_connected else "disconnected",
         ibkr_connected=is_connected,
