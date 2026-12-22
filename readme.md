@@ -110,7 +110,7 @@ python -m app.main
 ## API Endpoints
 
 - `GET /health`: Connection status to IBKR. Returns `200` when connected, `503` when not.
-- `GET /positions`: List all current holdings.
+- `GET /positions`: List all current holdings with market price and unrealized PnL.
 - `GET /account/nav`: Get current account Net Liquidation Value (NAV).
 - `GET /orders/open`: List all active/open orders.
 - `GET /orders/{order_id}`: Fetch a single order by its `orderId`. Resolves orders that have already filled or been cancelled as well as open ones.

@@ -63,7 +63,10 @@ func TestBrokerClient_Methods(t *testing.T) {
 	mux.HandleFunc("/positions", func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
-		_ = json.NewEncoder(w).Encode([]PositionResponse{{ConId: 1, Symbol: "AAPL", Quantity: 10, AverageCost: 150}})
+		marketPrice := 160.0
+		marketValue := 1600.0
+		unrealizedPnL := 100.0
+		_ = json.NewEncoder(w).Encode([]PositionResponse{{ConId: 1, Symbol: "AAPL", Quantity: 10, AverageCost: 150, MarketPrice: &marketPrice, MarketValue: &marketValue, UnrealizedPnL: &unrealizedPnL}})
 	})
 	mux.HandleFunc("/account/nav", func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
@@ -195,11 +198,21 @@ func TestBrokerClient_Methods(t *testing.T) {
 
 	// GetPositions
 	gotMethod, gotPath = "", ""
-	if _, err := c.GetPositions(ctx); err != nil {
+	positions, err := c.GetPositions(ctx)
+	if err != nil {
 		t.Fatalf("GetPositions: %v", err)
 	}
 	if gotMethod != "GET" || gotPath != "/positions" {
 		t.Errorf("GetPositions: %s %s", gotMethod, gotPath)
+	}
+	if len(positions) != 1 {
+		t.Fatalf("GetPositions: expected 1 position, got %d", len(positions))
+	}
+	if positions[0].MarketPrice == nil || *positions[0].MarketPrice != 160.0 {
+		t.Errorf("GetPositions: marketPrice not decoded: %+v", positions[0].MarketPrice)
+	}
+	if positions[0].UnrealizedPnL == nil || *positions[0].UnrealizedPnL != 100.0 {
+		t.Errorf("GetPositions: unrealizedPnL not decoded: %+v", positions[0].UnrealizedPnL)
 	}
 
 	// GetAccountNAV

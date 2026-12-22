@@ -51,6 +51,10 @@ class PositionResponse(BaseModel):
     symbol: str
     quantity: float
     averageCost: float
+    # Null when IBKR has not sent a portfolio update for the position.
+    marketPrice: Optional[float] = None
+    marketValue: Optional[float] = None
+    unrealizedPnL: Optional[float] = None
 
 class AccountNAVResponse(BaseModel):
     account: str

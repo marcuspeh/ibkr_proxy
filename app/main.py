@@ -70,18 +70,7 @@ async def get_positions():
     if not ibkr.is_connected():
         raise HTTPException(status_code=503, detail="IBKR not connected")
     positions = await ibkr.get_positions()
-
-    response = []
-    for position in positions:
-        positionResponse = PositionResponse(
-            conId=position.contract.conId,
-            symbol=position.contract.symbol,
-            quantity=position.position,
-            averageCost=position.avgCost
-        )
-        response.append(positionResponse)
-        
-    return response
+    return [PositionResponse(**position) for position in positions]
 
 @app.get("/account/nav", response_model=AccountNAVResponse)
 async def get_account_nav():

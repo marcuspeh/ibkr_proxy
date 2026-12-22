@@ -81,6 +81,10 @@ type PositionResponse struct {
 	Symbol      string  `json:"symbol"`
 	Quantity    float64 `json:"quantity"`
 	AverageCost float64 `json:"averageCost"`
+	// Nil when IBKR has not sent a portfolio update for the position.
+	MarketPrice   *float64 `json:"marketPrice,omitempty"`
+	MarketValue   *float64 `json:"marketValue,omitempty"`
+	UnrealizedPnL *float64 `json:"unrealizedPnL,omitempty"`
 }
 
 type AccountNAVResponse struct {

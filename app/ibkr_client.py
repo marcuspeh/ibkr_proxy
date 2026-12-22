@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import httpx
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional, List
@@ -11,6 +12,14 @@ logger = logging.getLogger(__name__)
 
 # Statuses IBKR reports while an order submission is still in flight.
 _PENDING_STATUSES = (OrderStatus.PendingSubmit, OrderStatus.ApiPending)
+
+
+def _finite(value: Optional[float]) -> Optional[float]:
+    """Drop NaN and infinity, which are not JSON serialisable."""
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
 
 
 def describe_failure(trade: Trade) -> str:
@@ -118,9 +127,40 @@ class IBKRClient:
             logger.error(f"Failed to send webhook {event_type}: {e}")
 
     async def get_positions(self):
-        """Fetch all current positions"""
+        """Fetch all current positions with market price and unrealized PnL.
+
+        IBKR pushes a portfolio update per position once account updates are
+        subscribed, and each one carries the mark price and the unrealized
+        PnL. Positions are matched to their portfolio item by conId.
+        """
         positions = self.ib.positions()
-        return positions
+        portfolio = {item.contract.conId: item for item in self.ib.portfolio()}
+
+        if positions and not portfolio:
+            # No portfolio update has arrived yet, ask for one.
+            account = positions[0].account
+            if account:
+                try:
+                    await asyncio.wait_for(
+                        self.ib.reqAccountUpdatesAsync(account), timeout=5.0
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to request account updates: {e}")
+                portfolio = {item.contract.conId: item for item in self.ib.portfolio()}
+
+        result = []
+        for position in positions:
+            item = portfolio.get(position.contract.conId)
+            result.append({
+                "conId": position.contract.conId,
+                "symbol": position.contract.symbol,
+                "quantity": position.position,
+                "averageCost": position.avgCost,
+                "marketPrice": _finite(item.marketPrice) if item else None,
+                "marketValue": _finite(item.marketValue) if item else None,
+                "unrealizedPnL": _finite(item.unrealizedPNL) if item else None,
+            })
+        return result
 
     async def get_account_nav(self):
         """Fetch Net Liquidation Value (NAV) for the account"""
