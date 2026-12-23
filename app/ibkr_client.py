@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import math
 import httpx
 from decimal import ROUND_HALF_UP, Decimal
@@ -7,8 +6,9 @@ from typing import Optional, List
 from ib_async import IB, Contract, Order, OrderStatus, Trade
 
 from .config import settings
+from .logging_setup import client
 
-logger = logging.getLogger(__name__)
+log = client()
 
 # Statuses IBKR reports while an order submission is still in flight.
 _PENDING_STATUSES = (OrderStatus.PendingSubmit, OrderStatus.ApiPending)
@@ -58,7 +58,7 @@ class IBKRClient:
                 settings.IBKR_PORT, 
                 clientId=settings.IBKR_CLIENT_ID
             )
-            logger.info(f"Connected to IBKR at {settings.IBKR_HOST}:{settings.IBKR_PORT}")
+            log.info("Connected to IBKR at %s:%s", settings.IBKR_HOST, settings.IBKR_PORT)
             
             # Setup event handlers
             self.ib.execDetailsEvent += self.on_exec_details
@@ -67,7 +67,7 @@ class IBKRClient:
             # Start heartbeat/reconnect monitor if needed
             # ib-insync handles most reconnection logic automatically if configured
         except Exception as e:
-            logger.error(f"Failed to connect to IBKR: {e}")
+            log.error("Failed to connect to IBKR: %s", e)
             raise
 
     async def disconnect(self):
@@ -93,7 +93,7 @@ class IBKRClient:
 
     async def on_exec_details(self, trade, fill):
         """Handle execution details and push to webhook"""
-        logger.info(f"Fill received: {fill}")
+        log.info("Fill received: %s", fill)
         payload = {
             "permId": trade.order.permId,
             "execId": fill.execution.execId,
@@ -106,7 +106,7 @@ class IBKRClient:
 
     async def on_order_status(self, trade):
         """Handle order status changes and push to webhook"""
-        logger.info(f"Order status changed: {trade.orderStatus.status}")
+        log.info("Order status changed: %s", trade.orderStatus.status)
         payload = {
             "permId": trade.order.permId,
             "status": trade.orderStatus.status,
@@ -124,7 +124,7 @@ class IBKRClient:
             response = await self.webhook_client.post(url, json=payload, timeout=5.0)
             response.raise_for_status()
         except Exception as e:
-            logger.error(f"Failed to send webhook {event_type}: {e}")
+            log.error("Failed to send webhook %s: %s", event_type, e)
 
     async def get_positions(self):
         """Fetch all current positions with market price and unrealized PnL.
@@ -145,7 +145,7 @@ class IBKRClient:
                         self.ib.reqAccountUpdatesAsync(account), timeout=5.0
                     )
                 except Exception as e:
-                    logger.error(f"Failed to request account updates: {e}")
+                    log.error("Failed to request account updates: %s", e)
                 portfolio = {item.contract.conId: item for item in self.ib.portfolio()}
 
         result = []
@@ -262,7 +262,10 @@ class IBKRClient:
                 if totalQuantity is not None:
                     trade.order.totalQuantity = totalQuantity
                 
-                logger.info(f"Updating order {order_id}: lmtPrice={lmtPrice}, auxPrice={auxPrice}, qty={totalQuantity}")
+                log.info(
+                    "Updating order %s: lmtPrice=%s, auxPrice=%s, qty=%s",
+                    order_id, lmtPrice, auxPrice, totalQuantity,
+                )
                 # Re-place the order to update it
                 updated_trade = self.ib.placeOrder(trade.contract, trade.order)
                 return updated_trade
@@ -299,7 +302,7 @@ class IBKRClient:
                     "date": str(bar.date)
                 }
             else:
-                logger.warning(f"No OHLC data found for {symbol}")
+                log.warn("No OHLC data found for %s", symbol)
         except Exception as e:
-            logger.error(f"Failed to get OHLC for {symbol}: {e}")
+            log.error("Failed to get OHLC for %s: %s", symbol, e)
         return None

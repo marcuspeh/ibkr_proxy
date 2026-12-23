@@ -1,9 +1,9 @@
-import logging
 from fastapi import FastAPI, Header, HTTPException, Response
 from typing import Optional, Dict, List
 
 from .ibkr_client import IBKRClient, round_to_tick
 from .config import settings
+from .logging_setup import client, setup_logging, shutdown_logging
 from .models import (
     LimitOrderRequest, MarketOrderRequest, BracketOrderRequest, UpdateOrderRequest,
     OrderResponse, BracketOrderResponse, PositionResponse, HealthResponse,
@@ -15,8 +15,8 @@ from ib_async.util import UNSET_DOUBLE
 from contextlib import asynccontextmanager
 
 # Setup logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+setup_logging()
+log = client()
 
 
 def normalize_price(value):
@@ -37,9 +37,10 @@ async def lifespan(app: FastAPI):
     try:
         await ibkr.connect()
     except Exception as e:
-        logger.error(f"Startup failed: {e}")
+        log.error("Startup failed: %s", e)
     yield
     await ibkr.disconnect()
+    shutdown_logging()
 
 app = FastAPI(title="IBKR Broker Proxy", lifespan=lifespan)
 # Don't initialize IB() here, do it inside connect()
@@ -50,7 +51,7 @@ idempotency_cache: Dict[str, dict] = {}
 
 async def get_idempotent_response(x_idempotency_key: Optional[str]):
     if x_idempotency_key and x_idempotency_key in idempotency_cache:
-        logger.info(f"Returning cached response for key: {x_idempotency_key}")
+        log.info("Returning cached response for key: %s", x_idempotency_key)
         return idempotency_cache[x_idempotency_key]
     return None
 
@@ -150,7 +151,7 @@ async def place_limit_order(
             idempotency_cache[x_idempotency_key] = res
         return res
     except Exception as e:
-        logger.error(f"Order placement failed: {e}")
+        log.error("Order placement failed: %s", e)
         raise HTTPException(status_code=500, detail=f"IBKR Error: {str(e)}")
 
 @app.post("/orders/market", response_model=OrderResponse)
@@ -181,7 +182,7 @@ async def place_market_order(
             idempotency_cache[x_idempotency_key] = res
         return res
     except Exception as e:
-        logger.error(f"Order placement failed: {e}")
+        log.error("Order placement failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/orders/bracket", response_model=BracketOrderResponse)
@@ -233,7 +234,7 @@ async def place_bracket_order(
             idempotency_cache[x_idempotency_key] = res
         return res
     except Exception as e:
-        logger.error(f"Bracket order failed: {e}")
+        log.error("Bracket order failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/orders/{order_id}", response_model=OpenOrderResponse)

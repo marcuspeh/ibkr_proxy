@@ -74,6 +74,13 @@ Configuration is managed via environment variables or a `.env` file.
 | `WEBHOOK_URL` | External URL to push fills/status updates (leave blank to disable) | `""` |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token for restart notifications (leave blank to disable) | `""` |
 | `TELEGRAM_CHAT_ID` | Telegram chat id for restart notifications (leave blank to disable) | `""` |
+| `LOG_KAFKA_BROKERS` | Kafka bootstrap servers for the logging SDK | `logging-kafka:9092` |
+| `LOG_TOPIC` | Kafka topic log events are published to | `logs` |
+| `LOG_PROJECT` | Project name in log events (Kafka message key) | `ibkr-proxy` |
+| `LOG_ASYNC_CAPACITY` | Log buffer size; `0` sends synchronously | `4096` |
+| `LOG_FLUSH_INTERVAL` | Seconds between producer flushes | `1.0` |
+| `LOG_DISABLED` | Non-empty (e.g. `1`) falls back to stderr-only logging | unset |
+| `LOG_LEVEL` | Minimum log level | `INFO` |
 
 ### IB Gateway (`gnzsnz/ib-gateway`)
 

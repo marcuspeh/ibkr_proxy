@@ -39,6 +39,16 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
 
+      # --- Logging SDK ---
+      # Set LOG_DISABLED=1 to fall back to stderr-only logging.
+      LOG_KAFKA_BROKERS: ${LOG_KAFKA_BROKERS:-logging-kafka:9092}
+      LOG_TOPIC: ${LOG_TOPIC:-logs}
+      LOG_PROJECT: ${LOG_PROJECT:-ibkr-proxy}
+      LOG_ASYNC_CAPACITY: ${LOG_ASYNC_CAPACITY:-4096}
+      LOG_FLUSH_INTERVAL: ${LOG_FLUSH_INTERVAL:-1.0}
+      LOG_DISABLED: ${LOG_DISABLED:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
       # --- IB Gateway (consumed by gnzsnz/ib-gateway) ---
       TWS_USERID: ${TWS_USERID}
       TWS_PASSWORD: ${TWS_PASSWORD}
