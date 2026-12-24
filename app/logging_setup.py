@@ -30,24 +30,41 @@ except Exception:  # pragma: no cover - SDK unavailable
 _client_instance: Optional["loggingsdk.Client"] = None
 
 
-class _NullClient:
-    """No-op stand-in so call sites never need to guard against None."""
+class _StdlibClient:
+    """Stand-in that writes through stdlib logging (the stderr handler)."""
+
+    def __init__(self, name: str = "ibkr-proxy") -> None:
+        self._logger = logging.getLogger(name)
 
     @property
     def project(self) -> str:  # pragma: no cover - read for tests
         return ""
 
-    def debug(self, *_args, **_kwargs) -> None: pass
-    def info(self, *_args, **_kwargs) -> None: pass
-    def warn(self, *_args, **_kwargs) -> None: pass
-    def error(self, *_args, **_kwargs) -> None: pass
-    def fatal(self, *_args, **_kwargs) -> None: pass
-    def close(self, *_args, **_kwargs) -> None: pass
+    def debug(self, message, *args, **kwargs) -> None:
+        self._logger.debug(message, *args, **kwargs)
+
+    def info(self, message, *args, **kwargs) -> None:
+        self._logger.info(message, *args, **kwargs)
+
+    def warn(self, message, *args, **kwargs) -> None:
+        self._logger.warning(message, *args, **kwargs)
+
+    def error(self, message, *args, **kwargs) -> None:
+        self._logger.error(message, *args, **kwargs)
+
+    def fatal(self, message, *args, **kwargs) -> None:
+        self._logger.critical(message, *args, **kwargs)
+
+    def close(self, *_args, **_kwargs) -> None:
+        pass
 
 
 def setup_logging() -> Optional["loggingsdk.Client"]:
     """Configure stdlib logging and build the SDK client. Idempotent."""
     global _client_instance
+
+    if _client_instance is not None:
+        return _client_instance
 
     # Stderr first so there is always some output, even without the SDK.
     stderr_handler = logging.StreamHandler(sys.stderr)
@@ -66,9 +83,6 @@ def setup_logging() -> Optional["loggingsdk.Client"]:
     if settings.LOG_DISABLED or loggingsdk is None:
         return None
 
-    if _client_instance is not None:
-        return _client_instance
-
     _client_instance = Client(
         bootstrap=settings.LOG_KAFKA_BROKERS,
         project=settings.LOG_PROJECT,
@@ -85,7 +99,7 @@ def client():
     """Return the shared SDK client, building it on first call."""
     if _client_instance is None:
         setup_logging()
-    return _client_instance if _client_instance is not None else _NullClient()
+    return _client_instance if _client_instance is not None else _StdlibClient()
 
 
 @contextmanager

@@ -27,7 +27,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update -y \
  && apt-get install --no-install-recommends --yes \
         python3.12 python3.12-venv python3.12-dev \
-        build-essential ca-certificates curl \
+        build-essential ca-certificates curl git \
  && ln -sf /usr/bin/python3.12 /usr/bin/python3 \
  && ln -sf /usr/bin/python3.12 /usr/bin/python \
  && curl -sSfL https://github.com/astral-sh/uv/releases/download/0.5.11/uv-installer.sh \

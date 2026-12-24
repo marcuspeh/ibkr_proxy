@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -23,6 +24,13 @@ class Settings(BaseSettings):
     # Non-empty (e.g. "1") falls back to stderr-only logging.
     LOG_DISABLED: bool = False
     LOG_LEVEL: str = "INFO"
+
+    @field_validator("LOG_DISABLED", mode="before")
+    @classmethod
+    def _empty_disabled_is_false(cls, value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return False
+        return value
 
     class Config:
         env_file = ".env"
