@@ -38,6 +38,7 @@ services:
       # when the IB Gateway API socket drops and comes back.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_MESSAGE_THREAD_ID: ${TELEGRAM_MESSAGE_THREAD_ID:-}
 
       # --- Logging SDK ---
       # Set LOG_DISABLED=1 to fall back to stderr-only logging.

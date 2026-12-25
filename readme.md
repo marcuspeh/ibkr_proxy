@@ -74,6 +74,7 @@ Configuration is managed via environment variables or a `.env` file.
 | `WEBHOOK_URL` | External URL to push fills/status updates (leave blank to disable) | `""` |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token for restart notifications (leave blank to disable) | `""` |
 | `TELEGRAM_CHAT_ID` | Telegram chat id for restart notifications (leave blank to disable) | `""` |
+| `TELEGRAM_MESSAGE_THREAD_ID` | Forum topic id to post to in a group chat (leave blank for the chat's default thread) | `""` |
 | `LOG_KAFKA_BROKERS` | Kafka bootstrap servers for the logging SDK | `logging-kafka:9092` |
 | `LOG_TOPIC` | Kafka topic log events are published to | `logs` |
 | `LOG_PROJECT` | Project name in log events (Kafka message key) | `ibkr-proxy` |
