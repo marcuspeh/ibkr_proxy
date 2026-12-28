@@ -17,6 +17,12 @@ source "${SCRIPT_PATH}/telegram.sh"
 IB_API_PORT="${IB_API_PORT:-4002}"
 POLL_INTERVAL="${NOTIFY_POLL_INTERVAL:-15}"
 
+# Optional instance label so shared chat topics show which algo restarted.
+NAME_PREFIX=""
+if [ -n "${TELEGRAM_ALGO_NAME:-}" ]; then
+	NAME_PREFIX="[${TELEGRAM_ALGO_NAME}] "
+fi
+
 api_up() {
 	bash -c "</dev/tcp/127.0.0.1/${IB_API_PORT}" >/dev/null 2>&1
 }
@@ -29,12 +35,12 @@ state="unknown"
 while true; do
 	if api_up; then
 		if [ "$state" = "down" ]; then
-			telegram_send "IB Gateway API is back up on 127.0.0.1:${IB_API_PORT} at $(now). Gateway restarted."
+			telegram_send "${NAME_PREFIX}IB Gateway API is back up on 127.0.0.1:${IB_API_PORT} at $(now). Gateway restarted."
 		fi
 		state="up"
 	else
 		if [ "$state" = "up" ]; then
-			telegram_send "IB Gateway API on 127.0.0.1:${IB_API_PORT} went down at $(now). Waiting for it to come back."
+			telegram_send "${NAME_PREFIX}IB Gateway API on 127.0.0.1:${IB_API_PORT} went down at $(now). Waiting for it to come back."
 		fi
 		state="down"
 	fi
