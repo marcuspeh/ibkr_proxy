@@ -187,7 +187,7 @@ wheels = [
 ]
 
 [[package]]
-name = "ibkr-proxy"
+name = "ibkr_proxy"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

@@ -162,7 +162,7 @@ covered here — a container that is down cannot report on itself.
 ## Layout
 
 ```
-ibkr-proxy/
+ibkr_proxy/
 ├── Dockerfile             # FROM ghcr.io/gnzsnz/ib-gateway:latest
 ├── docker-entrypoint.sh   # boots IB Gateway, waits for API, execs uvicorn
 ├── docker-compose.yml

@@ -1,5 +1,5 @@
 [project]
-name = "ibkr-proxy"
+name = "ibkr_proxy"
 version = "0.1.0"
 description = "FastAPI broker proxy over IBKR, packaged with gnzsnz/ib-gateway."
 requires-python = ">=3.12"
