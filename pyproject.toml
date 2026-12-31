@@ -13,10 +13,12 @@ dependencies = [
     "numpy>=2.2.6",
     "nest-asyncio>=1.6.0",
     "logging-sdk",
+    "trade-tracker-ledger",
 ]
 
 [tool.uv.sources]
 logging-sdk = { git = "https://github.com/marcuspeh/logging.git", branch = "main", subdirectory = "sdk/python" }
+trade-tracker-ledger = { git = "https://github.com/marcuspeh/trading_ledger.git", branch = "main", subdirectory = "sdk/python" }
 
 [dependency-groups]
 dev = [

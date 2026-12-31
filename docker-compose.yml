@@ -33,6 +33,13 @@ services:
       IBKR_CLIENT_ID: ${IBKR_CLIENT_ID:-1}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
 
+      # --- Trading ledger (leave LEDGER_URL blank to disable) ---
+      LEDGER_URL: ${LEDGER_URL:-}
+      LEDGER_TIMEOUT: ${LEDGER_TIMEOUT:-5.0}
+      LEDGER_STRATEGY_ID: ${LEDGER_STRATEGY_ID:-ibkr_proxy}
+      LEDGER_ACCOUNT_ID: ${LEDGER_ACCOUNT_ID:-}
+      LEDGER_POSITION_SYNC_INTERVAL: ${LEDGER_POSITION_SYNC_INTERVAL:-300}
+
       # --- Telegram notifications (optional) ---
       # Leave blank to disable. When set, the container notifies on Telegram
       # when the IB Gateway API socket drops and comes back.

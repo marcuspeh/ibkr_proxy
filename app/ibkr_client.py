@@ -6,12 +6,21 @@ from typing import Optional, List
 from ib_async import IB, Contract, Order, OrderStatus, Trade
 
 from .config import settings
+from .ledger import LedgerRecorder, ledger_status, parse_number, rfc3339
 from .logging_setup import client
 
 log = client()
 
 # Statuses IBKR reports while an order submission is still in flight.
 _PENDING_STATUSES = (OrderStatus.PendingSubmit, OrderStatus.ApiPending)
+
+# Account value tags a ledger snapshot is built from.
+_SNAPSHOT_TAGS = {
+    "NetLiquidation": "net_liq",
+    "BuyingPower": "buying_power",
+    "RealizedPnL": "realized_pnl",
+    "UnrealizedPnL": "unrealized_pnl",
+}
 
 
 def _finite(value: Optional[float]) -> Optional[float]:
@@ -46,6 +55,12 @@ class IBKRClient:
     def __init__(self):
         self.ib = None
         self.webhook_client = None
+        self.ledger = LedgerRecorder()
+        self.account_id = settings.LEDGER_ACCOUNT_ID.strip()
+        # IBKR orderId -> ledger client_order_id. Fast path only: every order
+        # also carries its client_order_id in IBKR orderRef, which survives
+        # restarts, so an unknown orderId falls back to orderRef.
+        self._client_order_ids: dict[int, str] = {}
 
     async def connect(self):
         """Establish connection to IBKR Gateway"""
@@ -63,7 +78,12 @@ class IBKRClient:
             # Setup event handlers
             self.ib.execDetailsEvent += self.on_exec_details
             self.ib.orderStatusEvent += self.on_order_status
-            
+
+            if not self.account_id:
+                accounts = self.ib.managedAccounts()
+                self.account_id = accounts[0] if accounts else ""
+            self.ledger.start(self)
+
             # Start heartbeat/reconnect monitor if needed
             # ib-insync handles most reconnection logic automatically if configured
         except Exception as e:
@@ -72,6 +92,7 @@ class IBKRClient:
 
     async def disconnect(self):
         """Close connections"""
+        await self.ledger.stop()
         self.ib.disconnect()
         await self.webhook_client.aclose()
 
@@ -92,7 +113,7 @@ class IBKRClient:
         return details[0].minTick if details else 0.0
 
     async def on_exec_details(self, trade, fill):
-        """Handle execution details and push to webhook"""
+        """Handle execution details and push to webhook and ledger"""
         log.info("Fill received: %s", fill)
         payload = {
             "permId": trade.order.permId,
@@ -103,9 +124,45 @@ class IBKRClient:
             "commission": fill.commissionReport.commission if fill.commissionReport else 0.0
         }
         await self.send_webhook("fills", payload)
+        await self.record_ledger_fill(trade, fill)
+
+    async def record_ledger_fill(self, trade, fill):
+        """POST /ledger/fills for an execution of a proxy-placed order."""
+        if not self.ledger.enabled:
+            return
+        order = trade.order
+        execution = fill.execution
+        client_order_id = (
+            self._client_order_ids.get(order.orderId)
+            or (order.orderRef or "").strip()
+            or (getattr(execution, "orderRef", "") or "").strip()
+        )
+        if not client_order_id:
+            log.warning(
+                "Ledger fill skipped: no client_order_id for IBKR order %s",
+                order.orderId,
+            )
+            return
+        payload = {
+            "exec_id": execution.execId,
+            "client_order_id": client_order_id,
+            "ib_order_id": order.orderId,
+            "account_id": execution.acctNumber or self.account_id,
+            "symbol": trade.contract.symbol,
+            "side": order.action.upper(),
+            "qty": execution.shares,
+            "price": execution.price,
+            "commission": fill.commissionReport.commission if fill.commissionReport else 0.0,
+            "filled_at": rfc3339(execution.time),
+        }
+        status = ledger_status(trade)
+        if status:
+            payload["status"] = status
+        await self.ledger.record_fill(payload)
+        self.ledger.request_position_sync()
 
     async def on_order_status(self, trade):
-        """Handle order status changes and push to webhook"""
+        """Handle order status changes and push to webhook and ledger"""
         log.info("Order status changed: %s", trade.orderStatus.status)
         payload = {
             "permId": trade.order.permId,
@@ -113,6 +170,28 @@ class IBKRClient:
             "remaining": trade.orderStatus.remaining
         }
         await self.send_webhook("status", payload)
+        await self.record_ledger_order_status(trade)
+
+    async def record_ledger_order_status(self, trade):
+        """Update a proxy-placed order's status in the ledger."""
+        if not self.ledger.enabled:
+            return
+        order = trade.order
+        client_order_id = self._client_order_ids.get(order.orderId) or (
+            order.orderRef or ""
+        ).strip()
+        if not client_order_id:
+            return
+        status = ledger_status(trade)
+        if not status:
+            return
+        error_msg = describe_failure(trade) if status == "REJECTED" else None
+        await self.ledger.update_order(
+            client_order_id,
+            ib_order_id=order.orderId,
+            status=status,
+            error_msg=error_msg,
+        )
 
     async def send_webhook(self, event_type: str, payload: dict):
         """Send data to the configured webhook URL"""
@@ -185,6 +264,49 @@ class IBKRClient:
             }
         return None
 
+    async def get_account_snapshot_values(self):
+        """Fetch the account values a ledger snapshot needs.
+
+        accountValues is populated by the account-updates subscription; if it
+        has not arrived yet, subscribe and wait briefly like get_positions does.
+        """
+        values = self.ib.accountValues()
+        if not values and self.account_id:
+            try:
+                await asyncio.wait_for(
+                    self.ib.reqAccountUpdatesAsync(self.account_id), timeout=5.0
+                )
+            except Exception as e:
+                log.error("Failed to request account updates: %s", e)
+            values = self.ib.accountValues()
+
+        result = {}
+        for item in values:
+            key = _SNAPSHOT_TAGS.get(item.tag)
+            if key is None or key in result:
+                continue
+            if self.account_id and item.account and item.account != self.account_id:
+                continue
+            if item.currency not in ("", "BASE", "USD"):
+                continue
+            value = parse_number(item.value)
+            if value is None:
+                continue
+            result[key] = value
+
+        account_id = self.account_id or next(
+            (item.account for item in values if item.account), ""
+        )
+        if not account_id or "net_liq" not in result or "buying_power" not in result:
+            return None
+        return {
+            "account_id": account_id,
+            "net_liq": result["net_liq"],
+            "buying_power": result["buying_power"],
+            "realized_pnl": result.get("realized_pnl", 0.0),
+            "unrealized_pnl": result.get("unrealized_pnl", 0.0),
+        }
+
     async def get_open_trades(self):
         """Fetch all current orders as trades.
 
@@ -207,24 +329,49 @@ class IBKRClient:
                 return trade
         return None
 
-    async def place_order(self, contract: Contract, order: Order):
+    def _track_order(self, trade: Trade, client_order_id: Optional[str]) -> None:
+        """Remember the ledger client_order_id for an IBKR orderId."""
+        if client_order_id:
+            self._client_order_ids[trade.order.orderId] = client_order_id
+
+    async def place_order(
+        self,
+        contract: Contract,
+        order: Order,
+        client_order_id: Optional[str] = None,
+    ):
         """Place an order and return the trade object"""
         trade = self.ib.placeOrder(contract, order)
+        self._track_order(trade, client_order_id)
         await self.wait_for_ack(trade)
         return trade
 
-    async def place_bracket(self, contract: Contract, parent: Order, children: List[Order]):
+    async def place_bracket(
+        self,
+        contract: Contract,
+        parent: Order,
+        children: List[Order],
+        parent_client_order_id: Optional[str] = None,
+        child_client_order_ids: Optional[List[str]] = None,
+    ):
         """Place a bracket: parent held back, children linked then transmitted.
 
-        Returns the parent trade once IBKR has acknowledged or rejected it.
-        Raises RuntimeError if the parent is rejected.
+        Returns (parent_trade, child_trades) once IBKR has acknowledged or
+        rejected it. Raises RuntimeError if the parent is rejected.
         """
         parent_trade = self.ib.placeOrder(contract, parent)
+        self._track_order(parent_trade, parent_client_order_id)
+        child_ids = child_client_order_ids or []
         # IBKR assigns the orderId synchronously in placeOrder, so the children
         # can be parented immediately without waiting on a round trip.
-        for child in children:
+        child_trades = []
+        for index, child in enumerate(children):
             child.parentId = parent.orderId
-            self.ib.placeOrder(contract, child)
+            child_trade = self.ib.placeOrder(contract, child)
+            self._track_order(
+                child_trade, child_ids[index] if index < len(child_ids) else None
+            )
+            child_trades.append(child_trade)
 
         # The last child's transmit releases the whole group, so only wait on
         # the parent: a rejected parent rejects the bracket.
@@ -232,7 +379,7 @@ class IBKRClient:
 
         if parent_trade.orderStatus.status == OrderStatus.ValidationError:
             raise RuntimeError(f"IBKR rejected the order: {describe_failure(parent_trade)}")
-        return parent_trade
+        return parent_trade, child_trades
 
     async def wait_for_ack(self, trade: Trade, timeout: float = 5.0):
         """Wait for IBKR to move a trade out of its in-flight states."""

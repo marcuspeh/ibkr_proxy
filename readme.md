@@ -72,6 +72,11 @@ Configuration is managed via environment variables or a `.env` file.
 | `IBKR_PORT` | IB Gateway API port (set by entrypoint from `TRADING_MODE`) | `4002` (paper) / `4001` (live) |
 | `IBKR_CLIENT_ID` | Unique client id per concurrent proxy | `1` |
 | `WEBHOOK_URL` | External URL to push fills/status updates (leave blank to disable) | `""` |
+| `LEDGER_URL` | Trading ledger base URL, e.g. `http://ledger:8000` (leave blank to disable ledger recording) | `""` |
+| `LEDGER_TIMEOUT` | Ledger HTTP timeout in seconds | `5.0` |
+| `LEDGER_STRATEGY_ID` | `strategy_id` recorded on ledger orders when a request omits `strategyId` | `ibkr_proxy` |
+| `LEDGER_ACCOUNT_ID` | Ledger `account_id` (blank uses the IBKR account reported by the Gateway) | `""` |
+| `LEDGER_POSITION_SYNC_INTERVAL` | Seconds between periodic full position syncs | `300` |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token for restart notifications (leave blank to disable) | `""` |
 | `TELEGRAM_CHAT_ID` | Telegram chat id for restart notifications (leave blank to disable) | `""` |
 | `TELEGRAM_MESSAGE_THREAD_ID` | Forum topic id to post to in a group chat (leave blank for the chat's default thread) | `""` |
@@ -123,11 +128,20 @@ python -m app.main
 - `GET /orders/open`: List all active/open orders.
 - `GET /orders/{order_id}`: Fetch a single order by its `orderId`. Resolves orders that have already filled or been cancelled as well as open ones.
 - `GET /ohlc`: Get OHLC data for a list of tickers for the current day.
-- `POST /orders/market`: Place a market order.
-- `POST /orders/limit`: Place a limit order.
-- `POST /orders/bracket`: Place a three-part bracket order (Entry, TP, SL). All components have **Outside Regular Trading Hours** enabled. The **Entry** order is set to **DAY**, while **TP** and **SL** are set to **GTC**.
+- `POST /orders/market`: Place a market order. Accepts optional `clientOrderId` and `strategyId` for the ledger.
+- `POST /orders/limit`: Place a limit order. Accepts optional `clientOrderId` and `strategyId` for the ledger.
+- `POST /orders/bracket`: Place a three-part bracket order (Entry, TP, SL). All components have **Outside Regular Trading Hours** enabled. The **Entry** order is set to **DAY**, while **TP** and **SL** are set to **GTC**. In the ledger the legs are `clientOrderId`, `<clientOrderId>-tp` and `<clientOrderId>-sl`.
 - `PUT /orders/{order_id}`: Update an existing order's price (Limit or Stop) or quantity.
 - `DELETE /orders/{order_id}`: Cancel an active order.
+
+## Trading ledger
+
+When `LEDGER_URL` is set, the proxy records everything in the trading ledger:
+
+- **Orders** — written to `POST /ledger/orders` *before* submission to IBKR. If the ledger rejects the write or is unreachable, placement is aborted with `503`. `client_order_id` comes from `clientOrderId`, then `orderRef`, then a generated `ibkr-<uuid>`, and is mirrored into the IBKR `orderRef` field so executions and open orders echo it back. Status changes from IBKR update the order.
+- **Fills** — `execDetails` events are posted to `POST /ledger/fills`. After a proxy restart the `client_order_id` is resolved from the execution/order `orderRef`; orders not placed through this proxy are skipped.
+- **Positions** — the full position snapshot is synced to `POST /ledger/positions/sync` at startup, shortly after each fill, and every `LEDGER_POSITION_SYNC_INTERVAL` seconds.
+- **Snapshots** — `POST /ledger/snapshots` is called daily at 23:59 `America/New_York`.
 
 ## Webhooks
 

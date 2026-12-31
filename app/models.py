@@ -11,6 +11,10 @@ class OrderBase(BaseModel):
     action: str  # BUY or SELL
     totalQuantity: int
     orderRef: Optional[str] = None
+    # Ledger identifiers. clientOrderId defaults to orderRef, then a generated id.
+    clientOrderId: Optional[str] = None
+    # Defaults to LEDGER_STRATEGY_ID.
+    strategyId: Optional[str] = None
     outsideRth: bool = False
 
 class LimitOrderRequest(ContractBase, OrderBase):

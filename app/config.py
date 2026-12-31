@@ -14,6 +14,16 @@ class Settings(BaseSettings):
     PROXY_PORT: int = 5001
     PROXY_HOST: str = "0.0.0.0"
 
+    # Trading ledger API. Leave LEDGER_URL blank to disable ledger recording.
+    LEDGER_URL: str = ""
+    LEDGER_TIMEOUT: float = 5.0
+    # strategy_id recorded on every order.
+    LEDGER_STRATEGY_ID: str = "ibkr_proxy"
+    # IBKR account id; blank uses the account IB Gateway reports.
+    LEDGER_ACCOUNT_ID: str = ""
+    # Seconds between periodic full position syncs to the ledger.
+    LEDGER_POSITION_SYNC_INTERVAL: float = 300.0
+
     # Logging SDK. The project name is the Kafka message key.
     LOG_KAFKA_BROKERS: str = "logging-kafka:9092"
     LOG_TOPIC: str = "logs"

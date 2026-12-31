@@ -3,6 +3,7 @@ from typing import Optional, Dict, List
 
 from .ibkr_client import IBKRClient, round_to_tick
 from .config import settings
+from .ledger import ledger_status
 from .logging_setup import client, setup_logging, shutdown_logging
 from .models import (
     LimitOrderRequest, MarketOrderRequest, BracketOrderRequest, UpdateOrderRequest,
@@ -131,28 +132,57 @@ async def place_limit_order(
     if cached: 
         return cached
 
+    client_order_id = ibkr.ledger.new_client_order_id(req.clientOrderId, req.orderRef)
     try:
         contract = await ibkr.qualify_contract(req.symbol, req.secType, req.currency, req.exchange)
+        # Mirrored into orderRef so IBKR echoes the ledger id on executions and
+        # open orders, letting fills resolve after a proxy restart.
         order = LimitOrder(
             req.action, req.totalQuantity, req.lmtPrice,
-            orderRef=req.orderRef,
+            orderRef=client_order_id,
             outsideRth=req.outsideRth,
             tif=req.tif
         )
-        trade = await ibkr.place_order(contract, order)
-        
-        res = OrderResponse(
-            permId=trade.order.permId,
-            orderId=trade.order.orderId,
-            status=trade.orderStatus.status
-        ).dict()
-        
-        if x_idempotency_key:
-            idempotency_cache[x_idempotency_key] = res
-        return res
     except Exception as e:
         log.error("Order placement failed: %s", e)
         raise HTTPException(status_code=500, detail=f"IBKR Error: {str(e)}")
+
+    try:
+        await ibkr.ledger.record_order(
+            client_order_id=client_order_id,
+            account_id=ibkr.account_id,
+            strategy_id=(req.strategyId or "").strip() or settings.LEDGER_STRATEGY_ID,
+            symbol=contract.symbol,
+            side=req.action.upper(),
+            order_type="LIMIT",
+            qty=req.totalQuantity,
+            limit_price=req.lmtPrice,
+            tif=req.tif,
+        )
+    except Exception as e:
+        log.error("Ledger order record failed; order not placed: %s", e)
+        raise HTTPException(status_code=503, detail=f"Ledger unavailable: {str(e)}")
+
+    try:
+        trade = await ibkr.place_order(contract, order, client_order_id=client_order_id)
+    except Exception as e:
+        await ibkr.ledger.mark_rejected(client_order_id, str(e))
+        log.error("Order placement failed: %s", e)
+        raise HTTPException(status_code=500, detail=f"IBKR Error: {str(e)}")
+
+    await ibkr.ledger.update_order(
+        client_order_id,
+        ib_order_id=trade.order.orderId,
+        status=ledger_status(trade),
+    )
+    res = OrderResponse(
+        permId=trade.order.permId,
+        orderId=trade.order.orderId,
+        status=trade.orderStatus.status
+    ).dict()
+    if x_idempotency_key:
+        idempotency_cache[x_idempotency_key] = res
+    return res
 
 @app.post("/orders/market", response_model=OrderResponse)
 async def place_market_order(
@@ -163,27 +193,55 @@ async def place_market_order(
     if cached: 
         return cached
 
+    client_order_id = ibkr.ledger.new_client_order_id(req.clientOrderId, req.orderRef)
     try:
         contract = await ibkr.qualify_contract(req.symbol, req.secType, req.currency, req.exchange)
+        # Mirrored into orderRef so IBKR echoes the ledger id on executions and
+        # open orders, letting fills resolve after a proxy restart.
         order = MarketOrder(
-            req.action, req.totalQuantity, 
-            orderRef=req.orderRef,
+            req.action, req.totalQuantity,
+            orderRef=client_order_id,
             outsideRth=req.outsideRth
         )
-        trade = await ibkr.place_order(contract, order)
-        
-        res = OrderResponse(
-            permId=trade.order.permId,
-            orderId=trade.order.orderId,
-            status=trade.orderStatus.status
-        ).dict()
-        
-        if x_idempotency_key:
-            idempotency_cache[x_idempotency_key] = res
-        return res
     except Exception as e:
         log.error("Order placement failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+    try:
+        await ibkr.ledger.record_order(
+            client_order_id=client_order_id,
+            account_id=ibkr.account_id,
+            strategy_id=(req.strategyId or "").strip() or settings.LEDGER_STRATEGY_ID,
+            symbol=contract.symbol,
+            side=req.action.upper(),
+            order_type="MARKET",
+            qty=req.totalQuantity,
+            tif="DAY",
+        )
+    except Exception as e:
+        log.error("Ledger order record failed; order not placed: %s", e)
+        raise HTTPException(status_code=503, detail=f"Ledger unavailable: {str(e)}")
+
+    try:
+        trade = await ibkr.place_order(contract, order, client_order_id=client_order_id)
+    except Exception as e:
+        await ibkr.ledger.mark_rejected(client_order_id, str(e))
+        log.error("Order placement failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+    await ibkr.ledger.update_order(
+        client_order_id,
+        ib_order_id=trade.order.orderId,
+        status=ledger_status(trade),
+    )
+    res = OrderResponse(
+        permId=trade.order.permId,
+        orderId=trade.order.orderId,
+        status=trade.orderStatus.status
+    ).dict()
+    if x_idempotency_key:
+        idempotency_cache[x_idempotency_key] = res
+    return res
 
 @app.post("/orders/bracket", response_model=BracketOrderResponse)
 async def place_bracket_order(
@@ -196,46 +254,96 @@ async def place_bracket_order(
     try:
         contract = await ibkr.qualify_contract(req.symbol, req.secType, req.currency, req.exchange)
         min_tick = await ibkr.get_min_tick(contract)
-
-        # ib_async ships BracketOrder as a plain NamedTuple of three orders,
-        # so the legs are assembled here. Exit legs trade the opposite side.
-        action = req.action.upper()
-        exitAction = "SELL" if action == "BUY" else "BUY"
-        # Parent keeps the caller-supplied TIF; TP/SL are always GTC so the
-        # protective legs survive the session. outsideRth applies to every leg.
-        parent = LimitOrder(
-            action, req.totalQuantity, round_to_tick(req.lmtPrice, min_tick),
-            orderRef=req.orderRef, outsideRth=req.outsideRth,
-            tif=req.parentTif, transmit=False,
-        )
-        takeProfit = LimitOrder(
-            exitAction, req.totalQuantity, round_to_tick(req.tpPrice, min_tick),
-            orderRef=req.orderRef, outsideRth=req.outsideRth,
-            tif="GTC", transmit=False,
-        )
-        stopLoss = StopOrder(
-            exitAction, req.totalQuantity, round_to_tick(req.slPrice, min_tick),
-            orderRef=req.orderRef, outsideRth=req.outsideRth,
-            tif="GTC", transmit=True,
-        )
-
-        # The parent is held back (transmit=False) so the children can be
-        # linked to its orderId before anything reaches the exchange; the last
-        # leg's transmit activates the whole group atomically.
-        parent_trade = await ibkr.place_bracket(contract, parent, [takeProfit, stopLoss])
-
-        res = BracketOrderResponse(
-            parentPermId=parent_trade.order.permId,
-            parentOrderId=parent_trade.order.orderId,
-            status=parent_trade.orderStatus.status
-        ).dict()
-
-        if x_idempotency_key:
-            idempotency_cache[x_idempotency_key] = res
-        return res
     except Exception as e:
         log.error("Bracket order failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+    # ib_async ships BracketOrder as a plain NamedTuple of three orders,
+    # so the legs are assembled here. Exit legs trade the opposite side.
+    action = req.action.upper()
+    exitAction = "SELL" if action == "BUY" else "BUY"
+    parentPrice = round_to_tick(req.lmtPrice, min_tick)
+    takeProfitPrice = round_to_tick(req.tpPrice, min_tick)
+    stopLossPrice = round_to_tick(req.slPrice, min_tick)
+    parentCid = ibkr.ledger.new_client_order_id(req.clientOrderId, req.orderRef)
+    takeProfitCid = f"{parentCid}-tp"
+    stopLossCid = f"{parentCid}-sl"
+    # Each leg mirrors its ledger id into orderRef so fills resolve after a
+    # proxy restart. Parent keeps the caller-supplied TIF; TP/SL are always GTC
+    # so the protective legs survive the session. outsideRth applies to every leg.
+    parent = LimitOrder(
+        action, req.totalQuantity, parentPrice,
+        orderRef=parentCid, outsideRth=req.outsideRth,
+        tif=req.parentTif, transmit=False,
+    )
+    takeProfit = LimitOrder(
+        exitAction, req.totalQuantity, takeProfitPrice,
+        orderRef=takeProfitCid, outsideRth=req.outsideRth,
+        tif="GTC", transmit=False,
+    )
+    stopLoss = StopOrder(
+        exitAction, req.totalQuantity, stopLossPrice,
+        orderRef=stopLossCid, outsideRth=req.outsideRth,
+        tif="GTC", transmit=True,
+    )
+
+    strategyId = (req.strategyId or "").strip() or settings.LEDGER_STRATEGY_ID
+    legs = [
+        (parentCid, action, "LIMIT", parentPrice, req.parentTif),
+        (takeProfitCid, exitAction, "LIMIT", takeProfitPrice, "GTC"),
+        (stopLossCid, exitAction, "STOP", None, "GTC"),
+    ]
+    recorded = []
+    try:
+        for cid, side, orderType, limitPrice, tif in legs:
+            await ibkr.ledger.record_order(
+                client_order_id=cid,
+                account_id=ibkr.account_id,
+                strategy_id=strategyId,
+                symbol=contract.symbol,
+                side=side,
+                order_type=orderType,
+                qty=req.totalQuantity,
+                limit_price=limitPrice,
+                tif=tif,
+            )
+            recorded.append(cid)
+    except Exception as e:
+        for cid in recorded:
+            await ibkr.ledger.mark_rejected(cid, str(e))
+        log.error("Ledger order record failed; bracket not placed: %s", e)
+        raise HTTPException(status_code=503, detail=f"Ledger unavailable: {str(e)}")
+
+    # The parent is held back (transmit=False) so the children can be
+    # linked to its orderId before anything reaches the exchange; the last
+    # leg's transmit activates the whole group atomically.
+    try:
+        parent_trade, child_trades = await ibkr.place_bracket(
+            contract, parent, [takeProfit, stopLoss],
+            parent_client_order_id=parentCid,
+            child_client_order_ids=[takeProfitCid, stopLossCid],
+        )
+    except Exception as e:
+        for cid, *_ in legs:
+            await ibkr.ledger.mark_rejected(cid, str(e))
+        log.error("Bracket order failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+    for cid, trade in ((parentCid, parent_trade), *zip((takeProfitCid, stopLossCid), child_trades)):
+        await ibkr.ledger.update_order(
+            cid,
+            ib_order_id=trade.order.orderId,
+            status=ledger_status(trade),
+        )
+
+    res = BracketOrderResponse(
+        parentPermId=parent_trade.order.permId,
+        parentOrderId=parent_trade.order.orderId,
+        status=parent_trade.orderStatus.status
+    ).dict()
+    if x_idempotency_key:
+        idempotency_cache[x_idempotency_key] = res
+    return res
 
 @app.get("/orders/{order_id}", response_model=OpenOrderResponse)
 async def get_order(order_id: int):
